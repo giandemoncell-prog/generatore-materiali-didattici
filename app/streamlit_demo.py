@@ -1,5 +1,6 @@
 import concurrent.futures
 import os
+import re
 import sys
 
 import streamlit as st
@@ -90,6 +91,26 @@ TESTO_ESEMPIO = (
     "La controversia si concluse con il Concordato di Worms nel 1122, "
     "che stabilì una distinzione tra investitura spirituale e temporale."
 )
+
+_MARCATORE = re.compile(r"^\s*-{3}\s*([^-\n][^\n]*?)\s*-{3}\s*$", re.MULTILINE)
+_MARCATORI_DA_TOGLIERE = {"TESTO ADATTATO", "TITOLO", "TITOLO GENERALE"}
+
+
+def pulisci_marcatori(testo: str) -> str:
+    """Toglie i marcatori tecnici ---SEZIONE--- per la visualizzazione.
+
+    I dati grezzi restano invariati: gli export DOCX/PPTX li usano per il parsing.
+    """
+    if not testo:
+        return testo
+
+    def _sostituisci(m: "re.Match[str]") -> str:
+        nome = m.group(1).strip()
+        if nome.upper() in _MARCATORI_DA_TOGLIERE:
+            return ""
+        return f"#### {nome.capitalize()}"
+
+    return _MARCATORE.sub(_sostituisci, testo).strip()
 
 # ── PROMPT ────────────────────────────────────────────────────────────────────
 
@@ -351,13 +372,21 @@ with st.sidebar:
     )
 
     st.divider()
-    if MAX_RICHIESTE == 0:
-        st.caption("Generazioni disponibili: illimitate")
-    else:
-        rimanenti = MAX_RICHIESTE - st.session_state.contatore
-        st.caption(f"Generazioni disponibili: {rimanenti}/{MAX_RICHIESTE}")
-        if rimanenti == 0:
-            st.warning("Limite demo raggiunto. Ricarica la pagina per ricominciare.")
+    slot_contatore = st.empty()
+
+
+def mostra_contatore() -> None:
+    with slot_contatore.container():
+        if MAX_RICHIESTE == 0:
+            st.caption("Generazioni disponibili: illimitate")
+        else:
+            rimanenti = MAX_RICHIESTE - st.session_state.contatore
+            st.caption(f"Generazioni disponibili: {rimanenti}/{MAX_RICHIESTE}")
+            if rimanenti <= 0:
+                st.warning("Limite demo raggiunto. Ricarica la pagina per ricominciare.")
+
+
+mostra_contatore()
 
 # ── UPLOAD FILE ───────────────────────────────────────────────────────────────
 
@@ -390,8 +419,9 @@ else:
 
 testo_input = st.text_area(
     "Incolla qui il testo da adattare",
-    value=st.session_state.testo_da_file,
-    placeholder=TESTO_ESEMPIO,
+    value=st.session_state.testo_da_file or TESTO_ESEMPIO,
+    placeholder="Incolla qui il tuo testo...",
+    help="C'è già un testo d'esempio: puoi provarlo subito o sostituirlo con il tuo.",
     height=200,
 )
 
@@ -451,6 +481,7 @@ if genera_btn and testo_input.strip() and n_chars <= MAX_CHARS:
         # fix 2: incrementa contatore solo se la generazione principale ha avuto successo
         if testo_out:
             st.session_state.contatore += 1
+            mostra_contatore()
             st.session_state.risultati = {
                 "testo": testo_out,
                 "infografica": infografica_out,
@@ -476,10 +507,10 @@ if "risultati" in st.session_state and st.session_state.risultati.get("testo"):
     with tab1:
         # fix 3: usa il profilo salvato al momento della generazione, non quello attuale
         st.subheader(f"Testo adattato — {r['profilo_nome']}")
-        st.markdown(r["testo"])
+        st.markdown(pulisci_marcatori(r["testo"]))
         st.download_button(
             label="Scarica testo (.txt)",
-            data=r["testo"],
+            data=pulisci_marcatori(r["testo"]),
             file_name="testo_adattato.txt",
             mime="text/plain",
         )
@@ -494,10 +525,10 @@ if "risultati" in st.session_state and st.session_state.risultati.get("testo"):
     with tab2:
         st.subheader("Struttura infografica")
         if r["infografica"]:
-            st.markdown(r["infografica"])
+            st.markdown(pulisci_marcatori(r["infografica"]))
             st.download_button(
                 label="Scarica infografica (.txt)",
-                data=r["infografica"],
+                data=pulisci_marcatori(r["infografica"]),
                 file_name="infografica.txt",
                 mime="text/plain",
             )
@@ -508,10 +539,10 @@ if "risultati" in st.session_state and st.session_state.risultati.get("testo"):
     with tab3:
         st.subheader("Struttura slide")
         if r["slide"]:
-            st.markdown(r["slide"])
+            st.markdown(pulisci_marcatori(r["slide"]))
             st.download_button(
                 label="Scarica slide (.txt)",
-                data=r["slide"],
+                data=pulisci_marcatori(r["slide"]),
                 file_name="slide.txt",
                 mime="text/plain",
             )
@@ -529,10 +560,10 @@ if "risultati" in st.session_state and st.session_state.risultati.get("testo"):
         tipo_label = {"A": "Scelta multipla", "B": "Vero/Falso", "C": "Domande aperte"}
         st.subheader(f"Quiz — Tipo {r['tipo_quiz']} ({tipo_label.get(r['tipo_quiz'], '')})")
         if r["quiz"]:
-            st.markdown(r["quiz"])
+            st.markdown(pulisci_marcatori(r["quiz"]))
             st.download_button(
                 label="Scarica quiz (.txt)",
-                data=r["quiz"],
+                data=pulisci_marcatori(r["quiz"]),
                 file_name=f"quiz_tipo{r['tipo_quiz']}.txt",
                 mime="text/plain",
             )
@@ -544,7 +575,7 @@ if "risultati" in st.session_state and st.session_state.risultati.get("testo"):
         st.subheader("Glossario PRO — calibrato sul profilo")
         glossario_pro = r.get("glossario_pro", "")
         if glossario_pro:
-            st.markdown(glossario_pro)
+            st.markdown(pulisci_marcatori(glossario_pro))
             st.download_button(
                 label="Scarica glossario PRO (.txt)",
                 data=glossario_pro,
